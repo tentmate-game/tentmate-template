@@ -1,0 +1,260 @@
+<!doctype html><html lang="zh-Hant-HK"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>光印 ▪︎ 訊息模板設計</title>
+<style>*{box-sizing:border-box}body{margin:0;font-family:system-ui,sans-serif;background:#fffdf5;color:#263238}main{max-width:520px;margin:auto;padding:16px}h1{font-size:24px}canvas,video{width:100%;aspect-ratio:9/16;border-radius:18px;box-shadow:0 8px 30px #0003;background:#fff;display:block}.card{background:#fff;border:1px solid #ead9c2;border-radius:16px;padding:14px;margin:14px 0}label{display:block;font-weight:700;margin:12px 0 6px}textarea,input{width:100%;padding:12px;border:1px solid #d8c3a5;border-radius:10px;font-size:16px}.row{display:flex;gap:8px;flex-wrap:wrap}button,a.btn{flex:1;min-width:140px;padding:18px;touch-action:manipulation;-webkit-tap-highlight-color:transparent;border:0;border-radius:12px;background:#f59a00;color:#fff;font-weight:800;font-size:16px;text-align:center;text-decoration:none;cursor:pointer}button:disabled{opacity:.45}.ghost{background:#fff;color:#e65100;border:1px solid #f59a00}.tpl{flex:1;min-width:70px;height:64px;color:#fff;text-shadow:0 1px 3px #000}.mode{min-width:100px;background:#fff;color:#263238;border:2px solid #5aa832}.mode.on{background:#5aa832;color:#fff}.note{font-size:13px;color:#776;line-height:1.6}.wa{background:#25d366}progress{width:100%;height:18px;margin-top:10px}#status{white-space:pre-wrap}[hidden]{display:none!important}</style></head><body><main>
+<h1>光印 ▪︎ 訊息模板設計</h1><p>揀一種做法，寫你嘅說話，即刻下載或分享。素材只喺你手機處理，唔經我哋伺服器，框同字會燒入成品。</p>
+<div class="card"><label>入口：你想點做？</label><div class="row">
+<button class="mode on" id="m-photo">文字圖片</button>
+<button class="mode" id="m-clip">相夾片</button>
+<button class="mode" id="m-video">短片剪輯</button></div>
+<p class="note" id="modeNote">文字圖片：一張相加框加字，下載 PNG。</p></div>
+<canvas id="cv" width="1080" height="1920"></canvas>
+<div id="result"></div>
+<div class="card"><label>1. 揀背景／框</label><div class="row" id="tpls"></div>
+<div id="sec-photo"><label>2. 上載相（可選）</label><input type="file" id="photo" accept="image/*"></div>
+<div id="sec-clip" hidden><label>2. 幾張相夾成短片（最多 6 張，每張約 2.5 秒，相會慢慢縮放平移）</label><input type="file" id="photos" accept="image/*" multiple></div>
+<div id="sec-video" hidden><label>2. 一條短片剪輯加字</label><input type="file" id="video" accept="video/*">
+<label>短片由第幾秒開始</label><input type="number" id="vstart" min="0" max="600" step="1" value="0">
+<label>短片長度（秒，最多 15 秒，短啲生成快啲穩啲）</label><input type="range" id="vdur" min="3" max="15" step="1" value="10"><p class="note" id="vdurNote"></p></div>
+<label>3. 你嘅說話</label><textarea id="msg" rows="3">生日快樂！
+願你每日都笑口常開</textarea>
+<label>署名</label><input id="sign" value="愛你的人">
+<label>字體大小</label><input type="range" id="size" min="22" max="110" value="64">
+<div id="posRow"><label>文字上下位置</label><input type="range" id="pos" min="15" max="85" value="68"></div>
+<label>文字顏色</label><input type="color" id="color" value="#ffffff"></div>
+<div class="card" id="genCard" hidden><label>4. 生成短片</label><div class="row"><button id="go">生成有框有字 MP4</button></div>
+<p class="note">第一次生成要載入引擎約 30MB，建議用 Wi-Fi。揀咗素材就會預先載入，生成嗰陣快啲。</p>
+<progress id="bar" value="0" max="100" hidden></progress></div>
+<div class="card"><label id="shareLabel">4. 下載／分享成品</label><div class="row"><button id="share">下載／分享成品</button></div>
+<p class="note">一粒掣開手機分享選單，可下載儲存、上傳 Google Drive，或分享去 WhatsApp 同其他社交媒體。分享完會停喺設計頁，你可以繼續改、再分享或下單。分享版面㩒返回掣退出，設計會保留。</p>
+<p id="status" class="note" role="status"></p></div>
+<div class="card"><label>做完即下單</label><div class="row">
+<a class="btn" href="https://forms.gle/KM6MkUabcacqJxFs9" target="_blank" rel="noopener">填訂製資料下單</a>
+<a class="btn wa" href="https://wa.me/85254749965?text=我要交相訂禮品/" target="_blank" rel="noopener">WhatsApp 交相訂禮品</a></div>
+<p class="note">請用手機㩒 WhatsApp，桌面瀏覽器開唔到。</p><div class="row"><button id="exit" class="ghost">完成退出</button></div></div>
+</main>
+<script src="https://unpkg.com/@ffmpeg/ffmpeg@0.12.10/dist/umd/ffmpeg.js"></script>
+<script src="https://unpkg.com/@ffmpeg/util@0.12.1/dist/umd/index.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const cv=$('cv'),x=cv.getContext('2d');
+let mode='photo',tpl=0,img=null,ffmpeg=null,ffLogs=[],stage='',outFile=null,outUrl=null,preloading=false;
+const W=540,H=960,TOP=128,MID=618,FPS=24,PER=2.5,FRAMES=60;
+const T=[{n:'暖陽',a:'#ffd54f',b:'#f59a00',f:'#fff'},{n:'活力',a:'#00e5ff',b:'#7c4dff',f:'#fff'},{n:'櫻粉',a:'#ffe0ec',b:'#ff5da2',f:'#fff'},{n:'森林',a:'#a8e063',b:'#5aa832',f:'#fff'},{n:'海藍',a:'#40e0ff',b:'#2979ff',f:'#fff'},{n:'簡約',a:'#ffffff',b:'#ffe8b3',f:'#f59a00'}];
+const box=$('tpls');
+T.forEach((t,i)=>{let b=document.createElement('button');b.className='tpl';b.textContent=t.n;b.style.background='linear-gradient(160deg,'+t.a+','+t.b+')';b.onclick=()=>{tpl=i;draw()};box.appendChild(b)});
+const status=m=>{$('status').textContent=m};
+function wrap(ctx,text,max){let lines=[];text.split('\n').forEach(p=>{let line='';for(let ch of p){if(ctx.measureText(line+ch).width>max&&line){lines.push(line);line=ch}else line+=ch}lines.push(line)});return lines}
+// 文字圖片預覽／成品（1080x1920，TENTMATE 喺上面光印回憶下面）
+function drawPhoto(){
+  const t=T[tpl],g=x.createLinearGradient(0,0,0,1920);g.addColorStop(0,t.a);g.addColorStop(1,t.b);x.fillStyle=g;x.fillRect(0,0,1080,1920);
+  if(img){let s=Math.max(1080/img.width,1920/img.height),w=img.width*s,h=img.height*s;x.drawImage(img,(1080-w)/2,(1920-h)/2,w,h);x.fillStyle='rgba(0,0,0,.18)';x.fillRect(0,0,1080,1920)}
+  x.strokeStyle=t.f;x.lineWidth=10;x.strokeRect(46,46,988,1828);x.lineWidth=3;x.strokeRect(72,72,936,1776);
+  x.fillStyle=t.f;x.textAlign='center';x.font='700 44px system-ui';x.fillText('光印 ▪︎ 回憶',540,150);x.font='600 34px system-ui';x.fillText('T E N T M A T E',540,205);
+  let size=+$('size').value;x.font='800 '+size+'px system-ui';x.fillStyle=$('color').value;x.shadowColor='rgba(0,0,0,.45)';x.shadowBlur=14;
+  let lines=wrap(x,$('msg').value,880),y=1920*(+$('pos').value)/100;
+  lines.forEach((l,i)=>x.fillText(l,540,y+i*(size*1.35)));
+  x.shadowBlur=10;x.font='600 42px system-ui';x.fillText($('sign').value,540,y+lines.length*(size*1.35)+70);
+  x.shadowBlur=0;scheduleCache();
+}
+// 短片框（540x960，TENTMATE 喺上面光印回憶下面）
+function paint(ctx,preview){
+  const t=T[tpl];
+  if(preview){ctx.fillStyle='#263238';ctx.fillRect(0,TOP,W,MID);ctx.fillStyle='rgba(255,255,255,.75)';ctx.textAlign='center';ctx.font='600 26px system-ui';ctx.fillText('相／短片會喺中間郁',W/2,TOP+MID/2)}
+  let g=ctx.createLinearGradient(0,0,0,TOP);g.addColorStop(0,t.a);g.addColorStop(1,t.b);ctx.fillStyle=g;ctx.fillRect(0,0,W,TOP);
+  g=ctx.createLinearGradient(0,TOP+MID,0,H);g.addColorStop(0,t.b);g.addColorStop(1,t.a);ctx.fillStyle=g;ctx.fillRect(0,TOP+MID,W,H-TOP-MID);
+  ctx.strokeStyle=t.f;ctx.lineWidth=6;ctx.strokeRect(18,18,W-36,H-36);ctx.lineWidth=2;ctx.strokeRect(32,32,W-64,H-64);
+  ctx.fillStyle=t.f;ctx.textAlign='center';ctx.font='700 34px system-ui';ctx.fillText('光印 ▪︎ 回憶',W/2,72);ctx.font='600 20px system-ui';ctx.fillText('T E N T M A T E',W/2,104);
+  const size=Math.min(56,Math.max(22,+$('size').value));ctx.font='800 '+size+'px system-ui';ctx.fillStyle=$('color').value;ctx.shadowColor='rgba(0,0,0,.45)';ctx.shadowBlur=8;
+  const lines=wrap(ctx,$('msg').value,450).slice(0,3);let y=TOP+MID+72;
+  lines.forEach((l,i)=>ctx.fillText(l,W/2,y+i*(size*1.3)));
+  ctx.font='600 26px system-ui';ctx.fillText($('sign').value,W/2,Math.min(H-44,y+lines.length*(size*1.3)+18));
+  ctx.shadowBlur=0;
+}
+function draw(){
+  if(mode==='photo'){if(cv.width!==1080){cv.width=1080;cv.height=1920}drawPhoto()}
+  else{if(cv.width!==W){cv.width=W;cv.height=H}x.clearRect(0,0,W,H);paint(x,true)}
+}
+const MODES={photo:'文字圖片：一張相加框加字，下載 PNG。',clip:'相夾片：幾張相夾成會郁嘅短片，框字燒入 MP4。',video:'短片剪輯：揀一條短片剪段加框加字，燒入 MP4。'};
+function setMode(m){
+  mode=m;
+  ['photo','clip','video'].forEach(k=>{$('m-'+k).classList.toggle('on',k===m);$('sec-'+k).hidden=k!==m});
+  $('modeNote').textContent=MODES[m];
+  $('genCard').hidden=m==='photo';
+  $('posRow').hidden=m!=='photo';
+  $('shareLabel').textContent=(m==='photo'?'4':'5')+'. 下載／分享成品';
+  $('size').value=m==='photo'?64:34;
+  $('share').disabled=m!=='photo'&&!outFile;
+  draw();
+}
+$('m-photo').onclick=()=>setMode('photo');
+$('m-clip').onclick=()=>setMode('clip');
+$('m-video').onclick=()=>setMode('video');
+['msg','sign','size','pos','color'].forEach(id=>$(id).addEventListener('input',draw));
+$('photo').onchange=e=>{let f=e.target.files[0];if(!f)return;let im=new Image();im.onload=()=>{img=im;draw()};im.src=URL.createObjectURL(f)};
+function durNote(){$('vdurNote').textContent='而家揀咗 '+$('vdur').value+' 秒。'}
+$('vdur').addEventListener('input',durNote);durNote();
+$('photos').addEventListener('change',e=>{if(e.target.files.length){status('已揀 '+Math.min(6,e.target.files.length)+' 張相，生成約 '+(Math.min(6,e.target.files.length)*PER)+' 秒短片。');preload()}});
+$('video').addEventListener('change',e=>{if(e.target.files.length){status('已揀短片：'+e.target.files[0].name+'（約 '+(e.target.files[0].size/1048576).toFixed(1)+' MB）');preload()}});
+// 文字圖片預先快取成品，一㩒即開分享選單（唔好等生成先 share，gesture 會過期要㩒兩次）
+let cachedFile=null,cacheTimer=null,cacheGen=0;
+function scheduleCache(){if(mode!=='photo')return;cachedFile=null;clearTimeout(cacheTimer);let g=++cacheGen;cacheTimer=setTimeout(()=>{cv.toBlob(b=>{if(g===cacheGen&&b)cachedFile=new File([b],'tentmate-guangyin.png',{type:'image/png'})},'image/png')},350)}
+function overlayPNG(){const c=document.createElement('canvas');c.width=W;c.height=H;paint(c.getContext('2d'),false);return new Promise(r=>c.toBlob(async b=>r(new Uint8Array(await b.arrayBuffer())),'image/png'))}
+// 相先統一尺寸：跟 EXIF 擺正，模糊底＋完整相填滿 810x927，轉 JPG，concat 唔會因尺寸唔同而死
+async function photoFrame(file){
+  let bmp=null;
+  try{bmp=await createImageBitmap(file,{imageOrientation:'from-image'})}
+  catch(e){bmp=await new Promise((res,rej)=>{const im=new Image(),u=URL.createObjectURL(file);im.onload=()=>{URL.revokeObjectURL(u);res(im)};im.onerror=()=>{URL.revokeObjectURL(u);rej(new Error('瀏覽器讀唔到呢張相（'+file.name+'），可能係 HEIC 等格式。請喺相簿另存／分享做 JPG 再揀。'))};im.src=u})}
+  const w=810,h=927,c=document.createElement('canvas');c.width=w;c.height=h;const ctx=c.getContext('2d');
+  ctx.fillStyle='#000';ctx.fillRect(0,0,w,h);
+  const iw=bmp.width,ih=bmp.height,bs=Math.max(w/iw,h/ih)*1.15;
+  try{ctx.filter='blur(24px) brightness(0.75)'}catch(e){}
+  ctx.drawImage(bmp,(w-iw*bs)/2,(h-ih*bs)/2,iw*bs,ih*bs);
+  try{ctx.filter='none'}catch(e){}
+  const fs=Math.min(w/iw,h/ih);ctx.drawImage(bmp,(w-iw*fs)/2,(h-ih*fs)/2,iw*fs,ih*fs);
+  if(bmp.close)bmp.close();
+  const blob=await new Promise(r=>c.toBlob(r,'image/jpeg',0.88));
+  if(!blob)throw new Error('相片轉換失敗：'+file.name);
+  return new Uint8Array(await blob.arrayBuffer());
+}
+const WORKER_SRC=`
+let ff=null;
+const T={LOAD:'LOAD',EXEC:'EXEC',WRITE_FILE:'WRITE_FILE',READ_FILE:'READ_FILE',DELETE_FILE:'DELETE_FILE',ERROR:'ERROR',LOG:'LOG',PROGRESS:'PROGRESS'};
+self.onmessage=async({data:{id,type,data}})=>{
+  const trans=[];let out;
+  try{
+    if(type!==T.LOAD&&!ff)throw new Error('worker: ffmpeg core 未載入');
+    if(type===T.LOAD){
+      const {coreURL,wasmURL}=data;let create;
+      try{create=(await import(coreURL)).default}catch(e){throw new Error('worker 載入 core 失敗：'+e.message)}
+      if(!create)throw new Error('worker: core 冇 default export');
+      const absWasm=/^(blob:|https?:)/.test(wasmURL||'')?wasmURL:(coreURL||'').replace(/\\.js($|[?#])/,'.wasm$1');
+      if(!/^(blob:|https?:)/.test(absWasm))throw new Error('worker: wasmURL 唔係完整 URL：'+wasmURL);
+      ff=await create({mainScriptUrlOrBlob:coreURL+'#'+btoa(JSON.stringify({wasmURL:absWasm,workerURL:coreURL})),locateFile:(path,prefix)=>path.endsWith('.wasm')?absWasm:(prefix||'')+path});
+      ff.setLogger(d=>self.postMessage({type:T.LOG,data:d}));
+      ff.setProgress(d=>self.postMessage({type:T.PROGRESS,data:d}));
+      out=true;
+    }else if(type===T.EXEC){ff.setTimeout(-1);ff.exec(...data.args);out=ff.ret;ff.reset()}
+    else if(type===T.WRITE_FILE){ff.FS.writeFile(data.path,data.data);out=true}
+    else if(type===T.READ_FILE){out=ff.FS.readFile(data.path,{encoding:data.encoding||'binary'})}
+    else if(type===T.DELETE_FILE){try{ff.FS.unlink(data.path)}catch(e){}out=true}
+    else throw new Error('worker: unknown type '+type);
+  }catch(e){self.postMessage({id,type:T.ERROR,data:String(e&&e.message||e)});return}
+  if(out instanceof Uint8Array)trans.push(out.buffer);
+  self.postMessage({id,type,data:out},trans);
+};`;
+async function loadFFmpeg(){
+  if(ffmpeg&&ffmpeg.loaded)return ffmpeg;
+  ffmpeg=null;
+  if(typeof FFmpegWASM==='undefined')throw new Error('ffmpeg.js CDN 載入失敗，檢查網絡後重新整理頁面。');
+  if(typeof FFmpegUtil==='undefined')throw new Error('util.js CDN 載入失敗，檢查網絡後重新整理頁面。');
+  const {FFmpeg}=FFmpegWASM,{toBlobURL}=FFmpegUtil;
+  const inst=new FFmpeg();
+  inst.on('progress',({progress})=>{const p=Math.max(0,Math.min(100,Math.round(progress*100)));$('bar').hidden=false;$('bar').value=p;status(stage+'生成中… '+p+'%\n唔好離開呢頁。')});
+  inst.on('log',({message})=>{if(message){ffLogs.push(message);if(ffLogs.length>60)ffLogs.shift()}});
+  const base='https://unpkg.com/@ffmpeg/core@0.12.6/dist/esm';
+  try{
+    status('載入生成引擎中（第一次約 30MB，請等）…\n階段 1/3：下載 core…');
+    const coreURL=await toBlobURL(base+'/ffmpeg-core.js','text/javascript');
+    status('載入生成引擎中…\n階段 2/3：下載 wasm（最大嗰件）…');
+    const wasmURL=await toBlobURL(base+'/ffmpeg-core.wasm','application/wasm');
+    status('載入生成引擎中…\n階段 3/3：啟動 worker…');
+    const classWorkerURL=URL.createObjectURL(new Blob([WORKER_SRC],{type:'text/javascript'}));
+    await Promise.race([inst.load({coreURL,wasmURL,classWorkerURL}),new Promise((_,rej)=>setTimeout(()=>rej(new Error('載入逾時（120 秒）。可能網絡慢或者瀏覽器封咗 worker/wasm，重新整理再試，或者用 Chrome 開。')),120000))]);
+  }catch(e){try{inst.terminate()}catch(_){}ffmpeg=null;throw new Error('引擎載入失敗：'+(e&&e.message?e.message:e)+'\n頁面來源：'+location.protocol+'//'+location.host)}
+  ffmpeg=inst;return ffmpeg;
+}
+function preload(){if(preloading||(ffmpeg&&ffmpeg.loaded))return;preloading=true;loadFFmpeg().then(()=>status(statusTextKeep()+'\n引擎已預先載入好，㩒生成就得。')).catch(e=>status('引擎預載失敗：'+e.message)).finally(()=>preloading=false)}
+function statusTextKeep(){return $('status').textContent.split('\n引擎')[0]}
+async function cleanup(ff,names){for(const n of names){try{await ff.deleteFile(n)}catch(e){}}}
+function ext(name){const m=name.match(/\.[a-z0-9]+$/i);return m?m[0].toLowerCase():'.mp4'}
+$('go').onclick=async()=>{
+  $('go').disabled=true;$('share').disabled=true;ffLogs=[];$('bar').hidden=true;$('bar').value=0;
+  const temps=[];
+  try{
+    const vf=mode==='video'?$('video').files[0]:null,pf=mode==='clip'?[...$('photos').files].slice(0,6):[];
+    if(mode==='video'&&!vf)throw new Error('請先揀一條短片。');
+    if(mode==='clip'&&!pf.length)throw new Error('請先揀幾張相。');
+    if(vf&&vf.size>80*1048576)throw new Error('短片太大（約 '+(vf.size/1048576).toFixed(0)+' MB），手機生成好易爆記憶體。請先剪短／壓縮到 80MB 以下再揀。');
+    const ff=await loadFFmpeg();
+    await ff.writeFile('overlay.png',await overlayPNG());temps.push('overlay.png','out.mp4');
+    let args;
+    if(vf){
+      // 片先轉碼統一：直接讀檔案 bytes（唔經 fetchFile，避開 File could not be read），
+      // 先剪段、統一 540x618／24fps／yuv420p／AAC 做 norm.mp4，第二步先加框。
+      const inName='in'+ext(vf.name);temps.push(inName,'norm.mp4');
+      status('讀取短片中…');
+      await ff.writeFile(inName,new Uint8Array(await vf.arrayBuffer()));
+      const start=Math.max(0,+$('vstart').value||0),dur=Math.min(15,Math.max(3,+$('vdur').value||10));
+      stage='第一步轉碼統一格式，';
+      let code=await ff.exec(['-y','-ss',String(start),'-t',String(dur),'-i',inName,
+        '-vf','scale='+W+':'+MID+':force_original_aspect_ratio=decrease,pad='+W+':'+MID+':(ow-iw)/2:(oh-ih)/2:black,setsar=1,fps='+FPS+',format=yuv420p',
+        '-c:v','libx264','-preset','ultrafast','-crf','26','-c:a','aac','-b:a','96k','-ar','44100','norm.mp4']);
+      if(code!==0){
+        ffLogs.push('轉碼連原聲失敗，改無聲重試');
+        code=await ff.exec(['-y','-ss',String(start),'-t',String(dur),'-i',inName,
+          '-f','lavfi','-i','anullsrc=channel_layout=stereo:sample_rate=44100',
+          '-filter_complex','[0:v]scale='+W+':'+MID+':force_original_aspect_ratio=decrease,pad='+W+':'+MID+':(ow-iw)/2:(oh-ih)/2:black,setsar=1,fps='+FPS+',format=yuv420p[v]',
+          '-map','[v]','-map','1:a','-t',String(dur),
+          '-c:v','libx264','-preset','ultrafast','-crf','26','-c:a','aac','-b:a','64k','-shortest','norm.mp4']);
+      }
+      if(code!==0)throw new Error('短片轉碼失敗（代碼 '+code+'）。可能係手機拍嘅 HEVC／特殊格式引擎解唔到，請喺相簿將條片另存／分享做 MP4（H.264）再揀。\n引擎訊息：\n'+ffLogs.slice(-6).join('\n'));
+      stage='第二步加框加字，';
+      args=['-y','-i','norm.mp4','-loop','1','-i','overlay.png',
+        '-filter_complex','[0:v]pad='+W+':'+H+':0:'+TOP+':black[base];[base][1:v]overlay=0:0,format=yuv420p[v]',
+        '-map','[v]','-map','0:a?','-c:v','libx264','-preset','ultrafast','-crf','26',
+        '-c:a','aac','-shortest','-movflags','+faststart','out.mp4'];
+    }else{
+      const inputs=[];
+      for(let i=0;i<pf.length;i++){status('處理相片 '+(i+1)+'/'+pf.length+'（統一尺寸）…');await ff.writeFile('p'+i+'.jpg',await photoFrame(pf[i]));temps.push('p'+i+'.jpg');inputs.push('-i','p'+i+'.jpg')}
+      const n=pf.length;
+      // Ken Burns：奇偶張相反方向縮放＋平移，相會郁
+      const segs=pf.map((_,i)=>{
+        const zin=i%2===0;
+        const z=zin?"'1+0.12*on/"+(FRAMES-1)+"'":"'1.12-0.12*on/"+(FRAMES-1)+"'";
+        const pan=zin?"(on/"+(FRAMES-1)+"-0.5)*24":"(0.5-on/"+(FRAMES-1)+")*24";
+        return '['+i+':v]zoompan=z='+z+':x=\'(iw-iw/zoom)/2+'+pan+'\':y=\'(ih-ih/zoom)/2\':d='+FRAMES+':s='+W+'x'+MID+':fps='+FPS+',setsar=1,format=yuv420p[v'+i+'];';
+      }).join('');
+      const filter=segs+pf.map((_,i)=>'[v'+i+']').join('')+'concat=n='+n+':v=1:a=0[cat];[cat]pad='+W+':'+H+':0:'+TOP+':black[base];[base]['+n+':v]overlay=0:0,format=yuv420p[v]';
+      stage='相夾片加框加字，';
+      args=['-y',...inputs,'-loop','1','-i','overlay.png',
+        '-f','lavfi','-i','anullsrc=channel_layout=stereo:sample_rate=44100',
+        '-filter_complex',filter,'-map','[v]','-map',(n+1)+':a','-t',String(n*PER),
+        '-c:v','libx264','-preset','ultrafast','-crf','26','-c:a','aac','-b:a','64k','-shortest',
+        '-movflags','+faststart','out.mp4'];
+    }
+    status(stage+'生成中…');
+    const code=await ff.exec(args);
+    if(code!==0)throw new Error('生成失敗（代碼 '+code+'）。\n引擎訊息（最後幾行）：\n'+(ffLogs.slice(-8).join('\n')||'（無）'));
+    const data=await ff.readFile('out.mp4');
+    outFile=new File([data.buffer],'tentmate-guangyin.mp4',{type:'video/mp4'});
+    if(outUrl)URL.revokeObjectURL(outUrl);
+    outUrl=URL.createObjectURL(outFile);
+    $('result').innerHTML='<video controls playsinline src="'+outUrl+'"></video>';
+    $('bar').value=100;$('share').disabled=false;
+    status('完成！檔案約 '+(outFile.size/1048576).toFixed(1)+' MB。預覽喺上面，㩒「下載／分享成品」一粒掣搞掂。');
+    $('result').scrollIntoView({behavior:'smooth'});
+  }catch(e){console.error(e);status('失敗：'+(e&&e.message?e.message:e))}
+  finally{$('go').disabled=false;stage='';if(ffmpeg)cleanup(ffmpeg,temps)}
+};
+// 一粒掣下載／分享，只附檔案唔附文字；分享完停喺設計頁
+$('share').onclick=()=>{
+  const f=mode==='photo'?cachedFile:outFile;
+  if(!f){status(mode==='photo'?'成品準備緊，㩒多一次即刻分享。':'未有成品，先㩒生成。');if(mode==='photo')scheduleCache();return}
+  if(navigator.canShare&&navigator.canShare({files:[f]})){
+    navigator.share({files:[f]}).then(()=>status('分享完成，你嘅設計仲喺度，可以繼續改、再分享或者下單。')).catch(()=>status('已取消分享，你嘅設計仲喺度。'));return;
+  }
+  const a=document.createElement('a');a.href=mode==='photo'?URL.createObjectURL(f):outUrl;a.download=f.name;a.click();
+  if(mode==='photo')setTimeout(()=>URL.revokeObjectURL(a.href),4000);
+  status('已下載成品，你嘅設計仲喺度，可以繼續改或者下單。');
+};
+let exitArm=false,exitTimer=null;const exitBtn=$('exit');
+exitBtn.onclick=()=>{
+  if(!exitArm){exitArm=true;exitBtn.textContent='確認退出（未下載設計唔會儲存）';status('再㩒一次確認退出，或者繼續改你嘅設計。');exitTimer=setTimeout(()=>{exitArm=false;exitBtn.textContent='完成退出'},5000);return}
+  clearTimeout(exitTimer);exitArm=false;exitBtn.textContent='完成退出';
+  tpl=0;img=null;$('photo').value='';$('photos').value='';$('video').value='';$('vstart').value=0;$('vdur').value=10;durNote();
+  $('msg').value='生日快樂！\n願你每日都笑口常開';$('sign').value='愛你的人';$('pos').value=68;$('color').value='#ffffff';
+  outFile=null;if(outUrl)URL.revokeObjectURL(outUrl);outUrl=null;$('result').innerHTML='';$('bar').hidden=true;
+  setMode('photo');
+  status('已退出，歡迎再嚟設計。');window.scrollTo({top:0,behavior:'smooth'});
+};
+setMode('photo');
+</script></body></html>
