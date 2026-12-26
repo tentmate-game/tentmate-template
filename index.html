@@ -23,8 +23,8 @@
 <div class="card" id="genCard" hidden><label>4. 生成短片</label><div class="row"><button id="go">生成有框有字 MP4</button></div>
 <p class="note">第一次生成要載入引擎約 30MB，建議用 Wi-Fi。揀咗素材就會預先載入，生成嗰陣快啲。</p>
 <progress id="bar" value="0" max="100" hidden></progress></div>
-<div class="card"><label id="shareLabel">4. 下載／分享成品</label><div class="row"><button id="share">下載／分享成品</button></div>
-<p class="note">一粒掣開手機分享選單，可下載儲存、上傳 Google Drive，或分享去 WhatsApp 同其他社交媒體。分享完會停喺設計頁，你可以繼續改、再分享或下單。分享版面㩒返回掣退出，設計會保留。</p>
+<div class="card"><label id="shareLabel">4. 下載／分享成品</label><div class="row"><button id="download">直接下載到裝置</button><button id="share" class="ghost">分享成品</button></div>
+<p class="note">「直接下載到裝置」唔經分享選單，文字圖片下載 PNG、短片下載 MP4 落手機。「分享成品」開手機分享選單，可上傳 Google Drive，或分享去 WhatsApp 同其他社交媒體。分享完會停喺設計頁，你可以繼續改、再分享或下單。分享版面㩒返回掣退出，設計會保留。</p>
 <p id="status" class="note" role="status"></p></div>
 <div class="card"><label>做完即下單</label><div class="row">
 <a class="btn" href="https://forms.gle/KM6MkUabcacqJxFs9" target="_blank" rel="noopener">填訂製資料下單</a>
@@ -82,7 +82,7 @@ function setMode(m){
   $('posRow').hidden=m!=='photo';
   $('shareLabel').textContent=(m==='photo'?'4':'5')+'. 下載／分享成品';
   $('size').value=m==='photo'?64:34;
-  $('share').disabled=m!=='photo'&&!outFile;
+  $('share').disabled=m!=='photo'&&!outFile;$('download').disabled=m!=='photo'&&!outFile;
   draw();
 }
 $('m-photo').onclick=()=>setMode('photo');
@@ -167,7 +167,7 @@ function statusTextKeep(){return $('status').textContent.split('\n引擎')[0]}
 async function cleanup(ff,names){for(const n of names){try{await ff.deleteFile(n)}catch(e){}}}
 function ext(name){const m=name.match(/\.[a-z0-9]+$/i);return m?m[0].toLowerCase():'.mp4'}
 $('go').onclick=async()=>{
-  $('go').disabled=true;$('share').disabled=true;ffLogs=[];$('bar').hidden=true;$('bar').value=0;
+  $('go').disabled=true;$('share').disabled=true;$('download').disabled=true;ffLogs=[];$('bar').hidden=true;$('bar').value=0;
   const temps=[];
   try{
     const vf=mode==='video'?$('video').files[0]:null,pf=mode==='clip'?[...$('photos').files].slice(0,6):[];
@@ -229,13 +229,32 @@ $('go').onclick=async()=>{
     if(outUrl)URL.revokeObjectURL(outUrl);
     outUrl=URL.createObjectURL(outFile);
     $('result').innerHTML='<video controls playsinline src="'+outUrl+'"></video>';
-    $('bar').value=100;$('share').disabled=false;
-    status('完成！檔案約 '+(outFile.size/1048576).toFixed(1)+' MB。預覽喺上面，㩒「下載／分享成品」一粒掣搞掂。');
+    $('bar').value=100;$('share').disabled=false;$('download').disabled=false;
+    status('完成！檔案約 '+(outFile.size/1048576).toFixed(1)+' MB。預覽喺上面，㩒「直接下載到裝置」落手機，或者「分享成品」傳出去。');
     $('result').scrollIntoView({behavior:'smooth'});
   }catch(e){console.error(e);status('失敗：'+(e&&e.message?e.message:e))}
-  finally{$('go').disabled=false;stage='';if(ffmpeg)cleanup(ffmpeg,temps)}
+  finally{$('go').disabled=false;$('share').disabled=!outFile;$('download').disabled=!outFile;stage='';if(ffmpeg)cleanup(ffmpeg,temps)}
 };
-// 一粒掣下載／分享，只附檔案唔附文字；分享完停喺設計頁
+// 直接下載到裝置，唔經分享選單
+function saveFile(f,url){
+  const a=document.createElement('a');a.href=url||URL.createObjectURL(f);a.download=f.name;document.body.appendChild(a);a.click();a.remove();
+  if(!url)setTimeout(()=>URL.revokeObjectURL(a.href),4000);
+  status('已直接下載成品到裝置，你嘅設計仲喺度，可以繼續改或者下單。');
+}
+$('download').onclick=()=>{
+  if(mode!=='photo'){
+    if(!outFile){status('未有成品，先㩒生成。');return}
+    saveFile(outFile,outUrl);return;
+  }
+  if(cachedFile){saveFile(cachedFile);return}
+  status('成品準備緊…');
+  cv.toBlob(b=>{
+    if(!b){status('下載失敗，請再㩒一次。');scheduleCache();return}
+    cachedFile=new File([b],'tentmate-guangyin.png',{type:'image/png'});
+    saveFile(cachedFile);
+  },'image/png');
+};
+// 分享只附檔案唔附文字；分享完停喺設計頁
 $('share').onclick=()=>{
   const f=mode==='photo'?cachedFile:outFile;
   if(!f){status(mode==='photo'?'成品準備緊，㩒多一次即刻分享。':'未有成品，先㩒生成。');if(mode==='photo')scheduleCache();return}
